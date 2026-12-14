@@ -1,4 +1,5 @@
 import Operation from "../../models/Operation.js";
+import Doc from "../../models/Doc.js";
 import { idKey } from "../../../shared/rga.js";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
@@ -90,10 +91,17 @@ export function registerOperationHandlers(socket) {
         return;
       }
 
-      // Sequence = count of existing ops + 1
-      // Always stays in sync with actual DB — no drift if ops are cleared
-      const count = await Operation.countDocuments({ documentId });
-      const sequence = count + 1;
+      const doc = await Doc.findByIdAndUpdate(
+        documentId,
+        { $inc: { nextSequence: 1 } },
+        { new: true }
+      ).select("nextSequence");
+
+      if (!doc) {
+        throw new Error("Document no longer exists");
+      }
+
+      const sequence = doc.nextSequence;
 
       const savedOperation = await Operation.create({
         documentId,
@@ -127,12 +135,14 @@ export function registerOperationHandlers(socket) {
           operationKey,
         }).select("sequence");
 
-        socket.emit("operation-accepted", {
-          operationKey,
-          sequence: existingOperation.sequence,
-          duplicate: true,
-        });
-        return;
+        if (existingOperation) {
+          socket.emit("operation-accepted", {
+            operationKey,
+            sequence: existingOperation.sequence,
+            duplicate: true,
+          });
+          return;
+        }
       }
 
       console.error("Could not save operation:", error);

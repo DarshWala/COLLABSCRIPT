@@ -9,7 +9,8 @@
   "main": "index.js",
   "scripts": {
     "dev": "node --watch server.js",
-    "start": "node --watch server.js"
+    "start": "node --watch server.js",
+    "backfill:sequences": "node scripts/backfill-sequences.js"
   },
   "dependencies": {
     "cors": "^2.8.6",
