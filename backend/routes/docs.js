@@ -33,7 +33,7 @@ router.patch("/:id", async (req, res) => {
   const doc = await Doc.findByIdAndUpdate(
     req.params.id,
     { title: req.body.title },
-    { new: true }
+    { returnDocument: "after" }
   );
   if (!doc) return res.status(404).json({ error: "Not found" });
   res.json(doc);

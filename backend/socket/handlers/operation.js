@@ -94,7 +94,7 @@ export function registerOperationHandlers(socket) {
       const doc = await Doc.findByIdAndUpdate(
         documentId,
         { $inc: { nextSequence: 1 } },
-        { new: true }
+        { returnDocument: "after" }
       ).select("nextSequence");
 
       if (!doc) {
@@ -152,4 +152,3 @@ export function registerOperationHandlers(socket) {
     }
   });
 }
-
