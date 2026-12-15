@@ -5,6 +5,15 @@ export function idKey(id) {
 
 // Positive if a > b, negative if a < b, 0 if equal.
 // Compare counters first; if tied, compare client names (the tie-break).
+
+// A node looks like this:
+// {
+//   id: { counter: 2, client: "alice" },
+//   value: "i",
+//   after: { counter: 1, client: "alice" },
+//   deleted: false
+// }
+
 export function compareIds(a, b) {
   if (a.counter !== b.counter) return a.counter - b.counter;
   if (a.client === b.client) return 0;
