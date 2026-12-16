@@ -27,18 +27,29 @@ export function registerDocumentHandlers(socket) {
         return;
       }
 
-      // Join the socket.io room for this document
       const roomName = `document:${documentId}`;
-      await socket.join(roomName);
-      socket.data.documentId = documentId;
-      socket.data.roomName = roomName;
-      console.log(`${socket.id} joined room ${roomName}`);
+      const currentDocumentId = socket.data.documentId;
 
-      // Send full op history so client can replay to current state
+      if (currentDocumentId && String(currentDocumentId) === String(documentId)) {
+        socket.emit("joined-document", { documentId });
+        return;
+      }
+
       const history = await Operation.find({ documentId })
         .sort({ sequence: 1 })
         .select("sequence operation -_id")
         .lean();
+
+      const oldRoomName = socket.data.roomName ||
+        (socket.data.documentId ? `document:${socket.data.documentId}` : null);
+      if (oldRoomName) {
+        await socket.leave(oldRoomName);
+      }
+
+      await socket.join(roomName);
+      socket.data.documentId = documentId;
+      socket.data.roomName = roomName;
+      console.log(`${socket.id} joined room ${roomName}`);
 
       socket.emit("document-history", { operations: history });
       socket.emit("joined-document", { documentId });
@@ -50,4 +61,3 @@ export function registerDocumentHandlers(socket) {
     }
   });
 }
-
