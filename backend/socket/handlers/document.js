@@ -11,7 +11,7 @@ export function registerDocumentHandlers(socket) {
     const documentId = payload?.documentId;
     console.log(`${socket.id} wants to join document ${documentId}`);
 
-    if (!mongoose.isValidObjectId(documentId)) {
+    if (!mongoose.isObjectIdOrHexString(documentId)) {
       socket.emit("join-error", {
         message: "Invalid document ID",
       });
