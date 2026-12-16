@@ -4,6 +4,10 @@ import { idKey } from "../../../shared/rga.js";
 
 // ─── Helpers ────────────────────────────────────────────────────────────────
 
+//! Codex: Phase 4 input bounds and allowlist copy for untrusted CRDT operations.
+const MAX_CLIENT_ID_LENGTH = 128;
+const MAX_COUNTER = Number.MAX_SAFE_INTEGER;
+
 // Builds the unique string key that identifies an operation.
 // insert:1@alice  or  delete:3@bob
 function getOperationKey(operation) {
@@ -23,29 +27,45 @@ function isValidId(id) {
     typeof id === "object" &&
     Number.isInteger(id.counter) &&
     id.counter > 0 &&
+    id.counter <= MAX_COUNTER &&
     typeof id.client === "string" &&
-    id.client.length > 0
+    id.client.length > 0 &&
+    id.client.length <= MAX_CLIENT_ID_LENGTH
   );
 }
 
-// Checks that a full RGA operation is well-formed before we touch the DB
-function isValidOperation(operation) {
-  if (!operation || typeof operation !== "object") return false;
+function copyId(id) {
+  return { counter: id.counter, client: id.client };
+}
+
+// Returns an allowlisted copy of a well-formed operation, or null if invalid.
+function cleanOperation(operation) {
+  if (!operation || typeof operation !== "object") return null;
 
   if (operation.type === "insert") {
-    return (
-      isValidId(operation.id) &&
-      typeof operation.value === "string" &&
-      operation.value.length > 0 &&
-      (operation.after === null || isValidId(operation.after))
-    );
+    if (
+      !isValidId(operation.id) ||
+      typeof operation.value !== "string" ||
+      Array.from(operation.value).length !== 1 ||
+      (operation.after !== null && !isValidId(operation.after))
+    ) {
+      return null;
+    }
+
+    return {
+      type: "insert",
+      id: copyId(operation.id),
+      value: operation.value,
+      after: operation.after === null ? null : copyId(operation.after),
+    };
   }
 
   if (operation.type === "delete") {
-    return isValidId(operation.target);
+    if (!isValidId(operation.target)) return null;
+    return { type: "delete", target: copyId(operation.target) };
   }
 
-  return false;
+  return null;
 }
 
 // ─── Handler ────────────────────────────────────────────────────────────────
@@ -55,7 +75,7 @@ function isValidOperation(operation) {
 
 export function registerOperationHandlers(socket) {
   socket.on("submit-operation", async (payload) => {
-    const operation = payload?.operation;
+    const operation = cleanOperation(payload?.operation);
     const { documentId, roomName } = socket.data;
 
     // Must be in a room first
@@ -67,7 +87,7 @@ export function registerOperationHandlers(socket) {
     }
 
     // Validate the op shape
-    if (!isValidOperation(operation)) {
+    if (!operation) {
       socket.emit("operation-error", {
         message: "Invalid CRDT operation",
       });
