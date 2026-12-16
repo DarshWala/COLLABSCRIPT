@@ -54,7 +54,8 @@ function isValidOperation(operation) {
 // Validates, deduplicates, persists, then broadcasts to everyone else in the room.
 
 export function registerOperationHandlers(socket) {
-  socket.on("submit-operation", async ({ operation } = {}) => {
+  socket.on("submit-operation", async (payload) => {
+    const operation = payload?.operation;
     const { documentId, roomName } = socket.data;
 
     // Must be in a room first
@@ -130,18 +131,22 @@ export function registerOperationHandlers(socket) {
       // 11000 = MongoDB duplicate key — race condition hit the unique index
       // Safe to treat as a duplicate: find the winner and confirm it
       if (error?.code === 11000) {
-        const existingOperation = await Operation.findOne({
-          documentId,
-          operationKey,
-        }).select("sequence");
-
-        if (existingOperation) {
-          socket.emit("operation-accepted", {
+        try {
+          const existingOperation = await Operation.findOne({
+            documentId,
             operationKey,
-            sequence: existingOperation.sequence,
-            duplicate: true,
-          });
-          return;
+          }).select("sequence");
+
+          if (existingOperation) {
+            socket.emit("operation-accepted", {
+              operationKey,
+              sequence: existingOperation.sequence,
+              duplicate: true,
+            });
+            return;
+          }
+        } catch (recoveryError) {
+          console.error("Could not recover duplicate operation:", recoveryError);
         }
       }
 

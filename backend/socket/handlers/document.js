@@ -7,7 +7,8 @@ import Operation from "../../models/Operation.js";
 // then sends back the full op history so the client can catch up.
 
 export function registerDocumentHandlers(socket) {
-  socket.on("join-document", async ({ documentId }) => {
+  socket.on("join-document", async (payload) => {
+    const documentId = payload?.documentId;
     console.log(`${socket.id} wants to join document ${documentId}`);
 
     if (!mongoose.isValidObjectId(documentId)) {
