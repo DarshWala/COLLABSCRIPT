@@ -6,6 +6,10 @@ import Operation from "../../models/Operation.js";
 // Validates the document exists, joins the socket room,
 // then sends back the full op history so the client can catch up.
 
+
+//! Required next : make a testing file ete2 for testing the document switching
+
+
 export function registerDocumentHandlers(socket) {
   socket.on("join-document", async (payload) => {
     const documentId = payload?.documentId;
