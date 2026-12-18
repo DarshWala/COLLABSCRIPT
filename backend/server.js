@@ -14,7 +14,7 @@ dotenv.config();
 const app = express();
 app.use(cors({ origin: "http://localhost:5173" }));
 app.use(express.json());
-app.use(docRouter);
+app.use("/api/docs", docRouter);
 
 const PORT = process.env.PORT || 5000;
 const MONGODB_URI = process.env.MONGODB_URI;
@@ -36,6 +36,7 @@ try {
   console.log("MongoDB connected ✅");
 } catch (err) {
   console.error("Failed to connect to MongoDB:", err);
+  process.exit(1);
 }
 
 httpServer.listen(PORT, () => {

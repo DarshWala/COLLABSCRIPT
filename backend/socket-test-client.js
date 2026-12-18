@@ -44,16 +44,6 @@ socket.on("joined-document", ({ documentId }) => {
   }
 });
 
-socket.on("test-message", ({ from, text }) => {
-  console.log(`[receiver] Received from ${from}: ${text}`);
-  socket.disconnect();
-});
-
-socket.on("room-error", ({ message }) => {
-  console.error(`[${role}] Room error: ${message}`);
-  socket.disconnect();
-});
-
 socket.on("join-error", ({ message }) => {
   console.error(`[${role}] Join failed: ${message}`);
   socket.disconnect();

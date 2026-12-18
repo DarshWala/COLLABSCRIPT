@@ -1,5 +1,6 @@
 import { Router} from "express"
 import Doc from "../models/Doc.js"
+import Operation from "../models/Operation.js"
 import mongoose from "mongoose"
 
 const router = Router()
@@ -40,8 +41,10 @@ router.patch("/:id", async (req, res) => {
 });
 
 router.delete("/:id", async (req, res) => {
-  const doc = await Doc.findByIdAndDelete(req.params.id);
-  if (!doc) return res.status(404).json({ error: "Not found" });
+  const result = await Doc.deleteOne({ _id: req.params.id });
+  if (result.deletedCount === 0) return res.status(404).json({ error: "Not found" });
+
+  await Operation.deleteMany({ documentId: req.params.id });
   res.json({ ok: true });
 });
 

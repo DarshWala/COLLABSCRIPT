@@ -10,7 +10,8 @@
   "scripts": {
     "dev": "node --watch server.js",
     "start": "node --watch server.js",
-    "backfill:sequences": "node scripts/backfill-sequences.js"
+    "backfill:sequences": "node scripts/backfill-sequences.js",
+    "test:e2e": "node e2e-test.js"
   },
   "dependencies": {
     "cors": "^2.8.6",

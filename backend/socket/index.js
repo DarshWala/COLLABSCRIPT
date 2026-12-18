@@ -1,4 +1,3 @@
-import { registerMessageHandlers } from "./handlers/message.js";
 import { registerDocumentHandlers } from "./handlers/document.js";
 import { registerOperationHandlers } from "./handlers/operation.js";
 
@@ -9,7 +8,6 @@ export function registerSocketHandlers(io) {
   io.on("connection", (socket) => {
     console.log(`Socket connected: ${socket.id}`);
 
-    registerMessageHandlers(socket);
     registerDocumentHandlers(socket);
     registerOperationHandlers(socket);
 
