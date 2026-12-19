@@ -5,6 +5,14 @@ import mongoose from "mongoose"
 
 const router = Router()
 
+const validateTitle = (title) => {
+  if (typeof title !== "string") return null;
+  const trimmedTitle = title.trim();
+  return trimmedTitle.length >= 1 && trimmedTitle.length <= 100
+    ? trimmedTitle
+    : null;
+};
+
 router.param("id", (req, res, next, id) => {
   if (!mongoose.isObjectIdOrHexString(id)) {
     return res.status(400).json({ error: "Invalid id" });
@@ -13,8 +21,11 @@ router.param("id", (req, res, next, id) => {
 });
 
 router.post("/" , async (req , res) => {
-  const d = await Doc.create({title : req.body.title})
-  console.log(req.body.title);  
+  const title = validateTitle(req.body?.title);
+  if (title === null) {
+    return res.status(400).json({ error: "Title must be 1 to 100 characters" });
+  }
+  const d = await Doc.create({ title });
   res.status(201).json(d)
 });
 
@@ -25,15 +36,19 @@ router.get("/" , async (req , res) => {
 
 router.get("/:id" , async (req , res) => {
   const d = await Doc.findById(req.params.id)
-  if(!d) return res.status(404).json({message : "Error! Doc not found"})
+  if(!d) return res.status(404).json({ error: "Not found" })
   res.json(d)
 
 })
 
 router.patch("/:id", async (req, res) => {
+  const title = validateTitle(req.body?.title);
+  if (title === null) {
+    return res.status(400).json({ error: "Title must be 1 to 100 characters" });
+  }
   const doc = await Doc.findByIdAndUpdate(
     req.params.id,
-    { title: req.body.title },
+    { title },
     { returnDocument: "after" }
   );
   if (!doc) return res.status(404).json({ error: "Not found" });
