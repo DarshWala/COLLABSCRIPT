@@ -12,6 +12,8 @@ async function request(path, options = {}) {
 }
 
 export function listDocs() {
+  console.log("listDocs called");
+  
   return request("/api/docs");
 }
 
