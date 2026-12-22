@@ -25,6 +25,10 @@ router.post("/" , async (req , res) => {
   if (title === null) {
     return res.status(400).json({ error: "Title must be 1 to 100 characters" });
   }
+  const existingDoc = await Doc.findOne({ title });
+  if (existingDoc) {
+    return res.status(409).json({ error: "A document with this name already exists" });
+  }
   const d = await Doc.create({ title });
   res.status(201).json(d)
 });
