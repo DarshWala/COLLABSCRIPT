@@ -1,11 +1,18 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { listDocs } from "../api.js";
+import { createDoc, listDocs } from "../api.js";
 
 export default function DocList() {
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  
+const [creating, setCreating] = useState(false);
+const [createError, setCreateError] = useState(null);
+const [successMessage, setSuccessMessage] = useState(null);
+
+
 
   useEffect(() => {
     let ignore = false;
@@ -61,6 +68,10 @@ export default function DocList() {
         Documents
       </h1>
       {content}
+
+      <button class="bg-blue-600 text-white font-semibold px-4 py-2 rounded-lg shadow hover:bg-blue-700 transition">
+        Create New Document
+      </button>
     </main>
   );
 }
