@@ -1,12 +1,18 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
-import { createDoc, listDocs } from "../api.js";
+import { createDoc, deleteDoc, listDocs, renameDoc } from "../api.js";
 
 export default function DocList() {
   // ── Document list state ───────────────────────────────────────────────
   const [docs, setDocs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+
+  //! Codex: One inline editor and one in-flight state per document row.
+  const [editingId, setEditingId] = useState(null);
+  const [editTitle, setEditTitle] = useState("");
+  const [savingId, setSavingId] = useState(null);
+  const [rowErrors, setRowErrors] = useState({});
 
   // ── Create document & feedback state ──────────────────────────────────
   const [creating, setCreating] = useState(false);
@@ -52,6 +58,100 @@ export default function DocList() {
     }
   }
 
+  function clearRowError(id) {
+    setRowErrors((currentErrors) => {
+      const remainingErrors = { ...currentErrors };
+      delete remainingErrors[id];
+      return remainingErrors;
+    });
+  }
+
+  function startEditing(doc) {
+    clearRowError(doc._id);
+    setEditingId(doc._id);
+    setEditTitle(doc.title);
+  }
+
+  function cancelEditing() {
+    if (savingId === editingId) return;
+    setEditingId(null);
+    setEditTitle("");
+  }
+
+  async function saveRename(doc) {
+    if (savingId === doc._id) return;
+
+    const title = editTitle.trim();
+    if (!title) {
+      setRowErrors((currentErrors) => ({
+        ...currentErrors,
+        [doc._id]: "Title cannot be empty.",
+      }));
+      return;
+    }
+
+    if (title === doc.title) {
+      cancelEditing();
+      return;
+    }
+
+    clearRowError(doc._id);
+    setSavingId(doc._id);
+    try {
+      const updatedDoc = await renameDoc(doc._id, title);
+      setDocs((currentDocs) =>
+        currentDocs.map((item) =>
+          item._id === doc._id ? updatedDoc : item,
+        ),
+      );
+      setEditingId((currentId) => (currentId === doc._id ? null : currentId));
+      setEditTitle("");
+      setSuccessMessage(`Renamed to "${updatedDoc.title}"`);
+    } catch (err) {
+      setRowErrors((currentErrors) => ({
+        ...currentErrors,
+        [doc._id]: err.message || "Could not rename document.",
+      }));
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  async function handleDelete(doc) {
+    if (savingId === doc._id) return;
+    if (!window.confirm(`Delete "${doc.title}"? This cannot be undone.`)) return;
+
+    clearRowError(doc._id);
+    setSavingId(doc._id);
+    try {
+      await deleteDoc(doc._id);
+      setDocs((currentDocs) =>
+        currentDocs.filter((item) => item._id !== doc._id),
+      );
+      setEditingId((currentId) => (currentId === doc._id ? null : currentId));
+      setSuccessMessage(`Deleted "${doc.title}"`);
+    } catch (err) {
+      setRowErrors((currentErrors) => ({
+        ...currentErrors,
+        [doc._id]: err.message || "Could not delete document.",
+      }));
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  function handleEditKeyDown(event, doc) {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      saveRename(doc);
+    }
+
+    if (event.key === "Escape") {
+      event.preventDefault();
+      cancelEditing();
+    }
+  }
+
   // ── Effect: auto-dismiss success toast after 3 seconds ────────────────
   useEffect(() => {
     if (!successMessage) return;
@@ -92,19 +192,91 @@ export default function DocList() {
   } else {
     content = (
       <ul className="divide-y divide-slate-200 border-y border-slate-200">
-        {docs.map((doc) => (
-          <li key={doc._id}>
-            <Link
-              to={`/docs/${doc._id}`}
-              className="flex items-center justify-between gap-4 px-4 py-4 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-sky-700"
-            >
-              <span className="font-medium text-slate-900">{doc.title}</span>
-              <span className="shrink-0 text-sm text-slate-500">
-                {new Date(doc.updatedAt).toLocaleString()}
-              </span>
-            </Link>
-          </li>
-        ))}
+        {docs.map((doc) => {
+          const isEditing = editingId === doc._id;
+          const isSaving = savingId === doc._id;
+
+          return (
+            <li key={doc._id} className="px-4 py-3">
+              <div className="flex items-center gap-4">
+                {isEditing ? (
+                  <div className="min-w-0 flex-1">
+                    <input
+                      aria-label={`New title for ${doc.title}`}
+                      autoFocus
+                      disabled={isSaving}
+                      onChange={(event) => {
+                        setEditTitle(event.target.value);
+                        clearRowError(doc._id);
+                      }}
+                      onKeyDown={(event) => handleEditKeyDown(event, doc)}
+                      value={editTitle}
+                      className="w-full rounded border border-sky-700 px-2 py-1 text-slate-900 outline-none focus:ring-2 focus:ring-sky-300 disabled:bg-slate-100"
+                    />
+                  </div>
+                ) : (
+                  <Link
+                    to={`/docs/${doc._id}`}
+                    className="min-w-0 flex-1 rounded-sm py-1 transition-colors hover:text-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
+                  >
+                    <p className="truncate font-medium text-slate-900">{doc.title}</p>
+                  </Link>
+                )}
+
+                <span className="hidden shrink-0 text-sm text-slate-500 sm:block">
+                  {new Date(doc.updatedAt).toLocaleString()}
+                </span>
+
+                <div className="flex shrink-0 items-center gap-2">
+                  {isEditing ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => saveRename(doc)}
+                        disabled={isSaving}
+                        className="rounded px-2 py-1 text-sm text-sky-800 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        {isSaving ? "Saving…" : "Save"}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelEditing}
+                        disabled={isSaving}
+                        className="rounded px-2 py-1 text-sm text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+                      >
+                        Cancel
+                      </button>
+                    </>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => startEditing(doc)}
+                      disabled={isSaving}
+                      aria-label={`Rename ${doc.title}`}
+                      className="rounded px-2 py-1 text-sm text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-sky-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      Rename
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => handleDelete(doc)}
+                    disabled={isSaving}
+                    aria-label={`Delete ${doc.title}`}
+                    className="rounded px-2 py-1 text-sm text-red-700 hover:bg-red-50 focus-visible:outline-2 focus-visible:outline-red-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {isSaving && !isEditing ? "Deleting…" : "Delete"}
+                  </button>
+                </div>
+              </div>
+              {rowErrors[doc._id] && (
+                <p role="alert" className="mt-2 text-sm text-red-700">
+                  {rowErrors[doc._id]}
+                </p>
+              )}
+            </li>
+          );
+        })}
       </ul>
     );
   }
