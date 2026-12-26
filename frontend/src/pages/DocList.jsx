@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router";
 import { createDoc, deleteDoc, listDocs, renameDoc } from "../api.js";
+import { formatUpdatedAt } from "../lib/relativeTime.js";
 
 export default function DocList() {
   // ── Document list state ───────────────────────────────────────────────
@@ -224,7 +225,7 @@ export default function DocList() {
                 )}
 
                 <span className="hidden shrink-0 text-sm text-slate-500 sm:block">
-                  {new Date(doc.updatedAt).toLocaleString()}
+                  {formatUpdatedAt(doc.updatedAt)}
                 </span>
 
                 <div className="flex shrink-0 items-center gap-2">

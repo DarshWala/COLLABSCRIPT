@@ -1,7 +1,17 @@
 import { API_URL } from "./lib/config";
 
 async function request(path, options = {}) {
-  const res = await fetch(`${API_URL}${path}`, options);
+  let res;
+  try {
+    res = await fetch(`${API_URL}${path}`, options);
+  } catch {
+    const error = new Error(
+      "Network error. Check your connection and try again.",
+    );
+    error.status = 0;
+    throw error;
+  }
+
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
