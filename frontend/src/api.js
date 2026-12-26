@@ -5,7 +5,11 @@ async function request(path, options = {}) {
   const data = await res.json().catch(() => null);
 
   if (!res.ok) {
-    throw new Error(data?.error || `Request failed (${res.status})`);
+    const error = new Error(
+      data?.error || data?.message || `Request failed (${res.status})`,
+    );
+    error.status = res.status;
+    throw error;
   }
 
   return data;
