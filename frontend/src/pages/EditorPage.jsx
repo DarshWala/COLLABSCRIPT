@@ -1,6 +1,8 @@
 import { useEffect, useState } from "react";
 import { Link, useParams } from "react-router";
+import { io } from "socket.io-client";
 import { getDoc } from "../api.js";
+import { API_URL } from "../lib/config";
 
 //! Codex: Phase 5 document loading state for the future collaborative editor.
 export default function EditorPage() {
@@ -33,6 +35,77 @@ export default function EditorPage() {
       ignore = true;
     };
   }, [id]);
+
+  // Connect only after getDoc succeeds. Invalid ids stay on the error page.
+  useEffect(() => {
+    if (!document || String(document._id) !== id) return;
+
+    const socket = io(API_URL, { autoConnect: false });
+    const documentId = id;
+
+    function onConnect() {
+      console.log("connect", { socketId: socket.id });
+      socket.emit("join-document", { documentId });
+    }
+
+    function onDisconnect(reason) {
+      console.log("disconnect", reason);
+    }
+
+    function onConnectError(error) {
+      console.log("connect_error", error);
+    }
+
+    function onJoinedDocument(payload) {
+      console.log("joined-document", payload);
+    }
+
+    function onDocumentHistory(payload) {
+      const operations = Array.isArray(payload?.operations)
+        ? payload.operations
+        : [];
+      console.log("document-history", payload);
+      console.log("document-history operation count", operations.length);
+      console.log(
+        "document-history representative operation",
+        operations[0] ?? null,
+      );
+    }
+
+    function onJoinError(payload) {
+      console.log("join-error", payload);
+    }
+
+    function onRemoteOperation(payload) {
+      console.log("remote-operation", payload);
+    }
+
+    function onOperationError(payload) {
+      console.log("operation-error", payload);
+    }
+
+    socket.on("connect", onConnect);
+    socket.on("disconnect", onDisconnect);
+    socket.on("connect_error", onConnectError);
+    socket.on("joined-document", onJoinedDocument);
+    socket.on("document-history", onDocumentHistory);
+    socket.on("join-error", onJoinError);
+    socket.on("remote-operation", onRemoteOperation);
+    socket.on("operation-error", onOperationError);
+    socket.connect();
+
+    return () => {
+      socket.off("connect", onConnect);
+      socket.off("disconnect", onDisconnect);
+      socket.off("connect_error", onConnectError);
+      socket.off("joined-document", onJoinedDocument);
+      socket.off("document-history", onDocumentHistory);
+      socket.off("join-error", onJoinError);
+      socket.off("remote-operation", onRemoteOperation);
+      socket.off("operation-error", onOperationError);
+      socket.disconnect();
+    };
+  }, [document, id]);
 
   if (loading) {
     return (

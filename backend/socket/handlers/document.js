@@ -2,13 +2,6 @@ import mongoose from "mongoose";
 import Doc from "../../models/Doc.js";
 import Operation from "../../models/Operation.js";
 
-// Handles: "join-document"
-// Validates the document exists, joins the socket room,
-// then sends back the full op history so the client can catch up.
-
-
-//! Required next : make a testing file ete2 for testing the document switching
-
 
 export function registerDocumentHandlers(socket) {
   socket.on("join-document", async (payload) => {

@@ -13,7 +13,7 @@ socket.on("connect", () => {
   console.log(`[${role}] Connected: ${socket.id}`);
 
   socket.emit("join-document", {
-    documentId: "6b2104ecaf60ed85d0cd9b13",
+    documentId: "6b32506093f698f5ab2206eb",
   });
 });
 
