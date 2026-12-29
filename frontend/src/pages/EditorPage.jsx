@@ -1,21 +1,160 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
+import { Transaction } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
 import { getDoc } from "../api.js";
 import { CollabSession } from "../collab/session.js";
 import Editor from "../components/Editor.jsx";
 
-//! Codex: Phase 5 document loading state for the future collaborative editor.
+const REMOTE_ANNOTATIONS = [
+  Transaction.remote.of(true),
+  Transaction.addToHistory.of(false),
+];
+
+// CodeMirror offsets are UTF-16 code units; the RGA stores one Unicode code point per node.
+function utf16ToCodePointIndex(text, utf16Offset) {
+  return Array.from(text.slice(0, utf16Offset)).length;
+}
+
+function codePointIndexToUtf16(text, codePointIndex) {
+  let utf16 = 0;
+  let count = 0;
+  for (const cp of text) {
+    if (count === codePointIndex) break;
+    utf16 += cp.length;
+    count++;
+  }
+  return utf16;
+}
+
+function codePointRangeAt(text, codePointIndex) {
+  let utf16 = 0;
+  let count = 0;
+  for (const cp of text) {
+    if (count === codePointIndex) {
+      return { from: utf16, to: utf16 + cp.length };
+    }
+    utf16 += cp.length;
+    count++;
+  }
+  return null;
+}
+
+function replaceEditorDoc(view, nextText) {
+  const currentText = view.state.doc.toString();
+  if (currentText === nextText) return;
+
+  view.dispatch({
+    changes: { from: 0, to: currentText.length, insert: nextText },
+    annotations: REMOTE_ANNOTATIONS,
+  });
+}
+
+function applyRemoteOperationToView(view, payload) {
+  const { operation, index, text, flushed } = payload;
+
+  if (flushed) {
+    replaceEditorDoc(view, text);
+    return;
+  }
+
+  const currentText = view.state.doc.toString();
+
+  if (operation.type === "insert") {
+    const from = codePointIndexToUtf16(currentText, index);
+    view.dispatch({
+      changes: { from, to: from, insert: operation.value },
+      annotations: REMOTE_ANNOTATIONS,
+    });
+    return;
+  }
+
+  if (operation.type === "delete") {
+    const range = codePointRangeAt(currentText, index);
+    if (!range) return;
+
+    view.dispatch({
+      changes: range,
+      annotations: REMOTE_ANNOTATIONS,
+    });
+  }
+}
+
+function applyChangesToSession(session, changes, beforeText) {
+  const edits = [];
+  changes.iterChanges((fromA, toA, _fromB, _toB, inserted) => {
+    edits.push({ fromA, toA, insertedText: inserted.toString() });
+  });
+
+  // Process right-to-left so earlier edits' original UTF-16 offsets stay valid.
+  for (let i = edits.length - 1; i >= 0; i--) {
+    const { fromA, toA, insertedText } = edits[i];
+    const startIndex = utf16ToCodePointIndex(beforeText, fromA);
+    const deleteCount = utf16ToCodePointIndex(
+      beforeText.slice(fromA),
+      toA - fromA,
+    );
+
+    for (let d = 0; d < deleteCount; d++) {
+      session.localDelete(startIndex);
+    }
+
+    const insertedChars = Array.from(insertedText);
+    for (let k = 0; k < insertedChars.length; k++) {
+      session.localInsert(startIndex + k, insertedChars[k]);
+    }
+  }
+}
+
+//! Codex: Phase 5 document loading state for the collaborative editor.
 export default function EditorPage() {
   const { id } = useParams();
   const [document, setDocument] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [text, setText] = useState("");
   const [status, setStatus] = useState("disconnected");
-  const [showInsertForm, setShowInsertForm] = useState(false);
-  const [charInput, setCharInput] = useState("");
-  const [insertError, setInsertError] = useState("");
+
   const sessionRef = useRef(null);
+  const viewRef = useRef(null);
+  const historyLoadedRef = useRef(false);
+  const onDocUpdateRef = useRef(null);
+
+  const [editorExtensions] = useState(() => [
+    EditorView.updateListener.of((update) => {
+      onDocUpdateRef.current?.(update);
+    }),
+  ]);
+
+  // Keep the update listener wired to the active session without recreating EditorView.
+  useEffect(() => {
+    onDocUpdateRef.current = (update) => {
+      if (!update.docChanged) return;
+      const session = sessionRef.current;
+      if (!session) return;
+
+      let beforeText = update.startState.doc.toString();
+      for (const tr of update.transactions) {
+        if (!tr.docChanged) continue;
+        if (!tr.annotation(Transaction.remote)) {
+          applyChangesToSession(session, tr.changes, beforeText);
+        }
+        beforeText = tr.newDoc.toString();
+      }
+    };
+
+    return () => {
+      onDocUpdateRef.current = null;
+    };
+  }, []);
+
+  const handleViewReady = useCallback((view) => {
+    viewRef.current = view;
+
+    // If history arrived before CodeMirror finished mounting, load the latest RGA text now.
+    if (view && historyLoadedRef.current && sessionRef.current) {
+      replaceEditorDoc(view, sessionRef.current.getText());
+    }
+  }, []);
 
   useEffect(() => {
     let ignore = false;
@@ -24,7 +163,6 @@ export default function EditorPage() {
       setLoading(true);
       setDocument(null);
       setError(null);
-      setText("");
       setStatus("disconnected");
 
       try {
@@ -61,13 +199,24 @@ export default function EditorPage() {
     if (!document || String(document._id) !== id) return;
 
     let cancelled = false;
+    historyLoadedRef.current = false;
 
     const session = new CollabSession(id, {
-      onTextChange: (nextText) => {
-        if (!cancelled) setText(nextText);
-      },
       onStatusChange: (nextStatus) => {
         if (!cancelled) setStatus(nextStatus);
+      },
+      onHistory: (historyText) => {
+        if (cancelled) return;
+        historyLoadedRef.current = true;
+        if (viewRef.current) {
+          replaceEditorDoc(viewRef.current, historyText);
+        }
+      },
+      onRemoteOperation: (payload) => {
+        if (cancelled) return;
+        if (viewRef.current) {
+          applyRemoteOperationToView(viewRef.current, payload);
+        }
       },
     });
 
@@ -76,51 +225,13 @@ export default function EditorPage() {
 
     return () => {
       cancelled = true;
+      historyLoadedRef.current = false;
       session.disconnect();
       if (sessionRef.current === session) {
         sessionRef.current = null;
       }
     };
   }, [document, id]);
-
-  function handleOpenInsertForm() {
-    setShowInsertForm(true);
-    setCharInput("");
-    setInsertError("");
-  }
-
-  function handleCancelInsert() {
-    setShowInsertForm(false);
-    setCharInput("");
-    setInsertError("");
-  }
-
-  function handleInsertSubmit(event) {
-    event.preventDefault();
-
-    const codePoints = Array.from(charInput);
-    if (codePoints.length !== 1) {
-      setInsertError("Enter exactly one character.");
-      return;
-    }
-
-    const session = sessionRef.current;
-    if (!session) return;
-
-    const index = Array.from(session.getText()).length;
-    session.localInsert(index, codePoints[0]);
-
-    setShowInsertForm(false);
-    setCharInput("");
-    setInsertError("");
-  }
-
-  function handleInsertKeyDown(event) {
-    if (event.key === "Escape") {
-      event.preventDefault();
-      handleCancelInsert();
-    }
-  }
 
   if (loading) {
     return (
@@ -167,77 +278,17 @@ export default function EditorPage() {
       </h1>
 
       <section className="mt-8 rounded-lg border border-slate-200 bg-white p-6">
-        <h2 className="mb-3 text-sm font-semibold text-slate-900">
-          Editor (local only, not synced yet)
-        </h2>
-        <Editor />
-      </section>
-
-      <section className="mt-8 rounded-lg border border-slate-200 bg-white p-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-4">
           <p className="text-sm text-slate-600">
             Status:{" "}
             <span className="font-medium text-slate-900">{status}</span>
           </p>
-
-          {!showInsertForm && (
-            <button
-              type="button"
-              onClick={handleOpenInsertForm}
-              className="rounded-md bg-sky-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
-            >
-              Insert character
-            </button>
-          )}
         </div>
 
-        {showInsertForm && (
-          <form
-            onSubmit={handleInsertSubmit}
-            onKeyDown={handleInsertKeyDown}
-            className="mt-4 flex flex-col gap-2"
-          >
-            <div className="flex flex-wrap items-center gap-2">
-              <label htmlFor="insert-char-input" className="sr-only">
-                Character to insert
-              </label>
-              <input
-                id="insert-char-input"
-                type="text"
-                autoFocus
-                value={charInput}
-                onChange={(event) => {
-                  setCharInput(event.target.value);
-                  if (insertError) setInsertError("");
-                }}
-                placeholder="One character"
-                className="w-40 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-700"
-              />
-              <button
-                type="submit"
-                className="rounded-md bg-sky-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
-              >
-                Confirm
-              </button>
-              <button
-                type="button"
-                onClick={handleCancelInsert}
-                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
-              >
-                Cancel
-              </button>
-            </div>
-            {insertError && (
-              <p role="alert" className="text-sm text-red-600">
-                {insertError}
-              </p>
-            )}
-          </form>
-        )}
-
-        <pre className="mt-4 min-h-40 whitespace-pre-wrap break-words rounded-md border border-slate-200 bg-slate-50 p-4 font-mono text-sm text-slate-900">
-          {text}
-        </pre>
+        <Editor
+          extensions={editorExtensions}
+          onViewReady={handleViewReady}
+        />
       </section>
     </main>
   );

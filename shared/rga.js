@@ -41,6 +41,21 @@ export class RGA {
     return this.visibleNodes().map((n) => n.value).join("");
   }
 
+  // Returns the visible code-point index of the node with `id`, or -1 if missing or tombstoned.
+  visibleIndexOf(id) {
+    const targetKey = idKey(id);
+    let visibleIndex = 0;
+    for (const node of this.nodes) {
+      if (idKey(node.id) === targetKey) {
+        return node.deleted ? -1 : visibleIndex;
+      }
+      if (!node.deleted) {
+        visibleIndex++;
+      }
+    }
+    return -1;
+  }
+
   // User typed `value` at position `index` (0 = very start)
   localInsert(index, value) {
     const visible = this.visibleNodes();

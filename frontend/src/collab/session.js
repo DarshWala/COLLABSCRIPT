@@ -1,5 +1,5 @@
 import { io } from "socket.io-client";
-import { RGA } from "../../../shared/rga.js";
+import { RGA, idKey } from "../../../shared/rga.js";
 import { API_URL } from "../lib/config";
 
 // Owns the RGA instance and the Socket.IO connection for one document.
@@ -68,6 +68,7 @@ export class CollabSession {
         }
 
         this._notifyTextChange();
+        this.callbacks.onHistory?.(this.getText());
       },
 
       "joined-document": (payload) => {
@@ -86,9 +87,55 @@ export class CollabSession {
         if (this.disposed) return;
         console.log("remote-operation", payload);
 
-        if (payload?.operation) {
-          this.rga.apply(payload.operation);
-          this._notifyTextChange();
+        const operation = payload?.operation;
+        if (!operation) return;
+
+        // Capture pre-apply state so deletes keep their visible index and
+        // duplicates or out-of-order pending flushes are handled accurately.
+        const prevPendingCount = this.rga.pending.length;
+        const alreadyInserted =
+          operation.type === "insert" && this.rga.byId.has(idKey(operation.id));
+        const deleteIndex =
+          operation.type === "delete"
+            ? this.rga.visibleIndexOf(operation.target)
+            : -1;
+
+        this.rga.apply(operation);
+
+        const flushed = this.rga.pending.length < prevPendingCount;
+        const text = this.getText();
+        this._notifyTextChange();
+
+        if (flushed) {
+          this.callbacks.onRemoteOperation?.({
+            operation,
+            index: -1,
+            text,
+            flushed: true,
+          });
+          return;
+        }
+
+        if (operation.type === "insert" && !alreadyInserted) {
+          const insertIndex = this.rga.visibleIndexOf(operation.id);
+          if (insertIndex >= 0) {
+            this.callbacks.onRemoteOperation?.({
+              operation,
+              index: insertIndex,
+              text,
+              flushed: false,
+            });
+          }
+          return;
+        }
+
+        if (operation.type === "delete" && deleteIndex >= 0) {
+          this.callbacks.onRemoteOperation?.({
+            operation,
+            index: deleteIndex,
+            text,
+            flushed: false,
+          });
         }
       },
 
