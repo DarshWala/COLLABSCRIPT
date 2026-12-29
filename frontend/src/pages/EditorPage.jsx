@@ -1,8 +1,8 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { io } from "socket.io-client";
 import { getDoc } from "../api.js";
-import { API_URL } from "../lib/config";
+import { CollabSession } from "../collab/session.js";
+import Editor from "../components/Editor.jsx";
 
 //! Codex: Phase 5 document loading state for the future collaborative editor.
 export default function EditorPage() {
@@ -10,6 +10,12 @@ export default function EditorPage() {
   const [document, setDocument] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [text, setText] = useState("");
+  const [status, setStatus] = useState("disconnected");
+  const [showInsertForm, setShowInsertForm] = useState(false);
+  const [charInput, setCharInput] = useState("");
+  const [insertError, setInsertError] = useState("");
+  const sessionRef = useRef(null);
 
   useEffect(() => {
     let ignore = false;
@@ -18,6 +24,8 @@ export default function EditorPage() {
       setLoading(true);
       setDocument(null);
       setError(null);
+      setText("");
+      setStatus("disconnected");
 
       try {
         const fetchedDocument = await getDoc(id);
@@ -36,76 +44,83 @@ export default function EditorPage() {
     };
   }, [id]);
 
+  // Keep the browser tab title in sync with the loaded document's name.
+  useEffect(() => {
+    if (!document?.title) return;
+
+    const previousTitle = window.document.title;
+    window.document.title = document.title;
+
+    return () => {
+      window.document.title = previousTitle;
+    };
+  }, [document?.title]);
+
   // Connect only after getDoc succeeds. Invalid ids stay on the error page.
   useEffect(() => {
     if (!document || String(document._id) !== id) return;
 
-    const socket = io(API_URL, { autoConnect: false });
-    const documentId = id;
+    let cancelled = false;
 
-    function onConnect() {
-      console.log("connect", { socketId: socket.id });
-      socket.emit("join-document", { documentId });
-    }
+    const session = new CollabSession(id, {
+      onTextChange: (nextText) => {
+        if (!cancelled) setText(nextText);
+      },
+      onStatusChange: (nextStatus) => {
+        if (!cancelled) setStatus(nextStatus);
+      },
+    });
 
-    function onDisconnect(reason) {
-      console.log("disconnect", reason);
-    }
-
-    function onConnectError(error) {
-      console.log("connect_error", error);
-    }
-
-    function onJoinedDocument(payload) {
-      console.log("joined-document", payload);
-    }
-
-    function onDocumentHistory(payload) {
-      const operations = Array.isArray(payload?.operations)
-        ? payload.operations
-        : [];
-      console.log("document-history", payload);
-      console.log("document-history operation count", operations.length);
-      console.log(
-        "document-history representative operation",
-        operations[0] ?? null,
-      );
-    }
-
-    function onJoinError(payload) {
-      console.log("join-error", payload);
-    }
-
-    function onRemoteOperation(payload) {
-      console.log("remote-operation", payload);
-    }
-
-    function onOperationError(payload) {
-      console.log("operation-error", payload);
-    }
-
-    socket.on("connect", onConnect);
-    socket.on("disconnect", onDisconnect);
-    socket.on("connect_error", onConnectError);
-    socket.on("joined-document", onJoinedDocument);
-    socket.on("document-history", onDocumentHistory);
-    socket.on("join-error", onJoinError);
-    socket.on("remote-operation", onRemoteOperation);
-    socket.on("operation-error", onOperationError);
-    socket.connect();
+    sessionRef.current = session;
+    session.connect();
 
     return () => {
-      socket.off("connect", onConnect);
-      socket.off("disconnect", onDisconnect);
-      socket.off("connect_error", onConnectError);
-      socket.off("joined-document", onJoinedDocument);
-      socket.off("document-history", onDocumentHistory);
-      socket.off("join-error", onJoinError);
-      socket.off("remote-operation", onRemoteOperation);
-      socket.off("operation-error", onOperationError);
-      socket.disconnect();
+      cancelled = true;
+      session.disconnect();
+      if (sessionRef.current === session) {
+        sessionRef.current = null;
+      }
     };
   }, [document, id]);
+
+  function handleOpenInsertForm() {
+    setShowInsertForm(true);
+    setCharInput("");
+    setInsertError("");
+  }
+
+  function handleCancelInsert() {
+    setShowInsertForm(false);
+    setCharInput("");
+    setInsertError("");
+  }
+
+  function handleInsertSubmit(event) {
+    event.preventDefault();
+
+    const codePoints = Array.from(charInput);
+    if (codePoints.length !== 1) {
+      setInsertError("Enter exactly one character.");
+      return;
+    }
+
+    const session = sessionRef.current;
+    if (!session) return;
+
+    const index = Array.from(session.getText()).length;
+    session.localInsert(index, codePoints[0]);
+
+    setShowInsertForm(false);
+    setCharInput("");
+    setInsertError("");
+  }
+
+  function handleInsertKeyDown(event) {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      handleCancelInsert();
+    }
+  }
 
   if (loading) {
     return (
@@ -151,11 +166,78 @@ export default function EditorPage() {
         {document.title}
       </h1>
 
-      <section className="mt-8 rounded-lg border border-dashed border-slate-300 bg-slate-50 p-8 text-center">
-        <h2 className="text-lg font-semibold text-slate-900">Editor coming in Phase 6</h2>
-        <p className="mt-2 text-sm text-slate-600">
-          This document is ready for collaborative editing.
-        </p>
+      <section className="mt-8 rounded-lg border border-slate-200 bg-white p-6">
+        <h2 className="mb-3 text-sm font-semibold text-slate-900">
+          Editor (local only, not synced yet)
+        </h2>
+        <Editor />
+      </section>
+
+      <section className="mt-8 rounded-lg border border-slate-200 bg-white p-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <p className="text-sm text-slate-600">
+            Status:{" "}
+            <span className="font-medium text-slate-900">{status}</span>
+          </p>
+
+          {!showInsertForm && (
+            <button
+              type="button"
+              onClick={handleOpenInsertForm}
+              className="rounded-md bg-sky-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
+            >
+              Insert character
+            </button>
+          )}
+        </div>
+
+        {showInsertForm && (
+          <form
+            onSubmit={handleInsertSubmit}
+            onKeyDown={handleInsertKeyDown}
+            className="mt-4 flex flex-col gap-2"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <label htmlFor="insert-char-input" className="sr-only">
+                Character to insert
+              </label>
+              <input
+                id="insert-char-input"
+                type="text"
+                autoFocus
+                value={charInput}
+                onChange={(event) => {
+                  setCharInput(event.target.value);
+                  if (insertError) setInsertError("");
+                }}
+                placeholder="One character"
+                className="w-40 rounded-md border border-slate-300 px-2.5 py-1.5 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-sky-700"
+              />
+              <button
+                type="submit"
+                className="rounded-md bg-sky-700 px-3 py-1.5 text-sm font-medium text-white hover:bg-sky-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
+              >
+                Confirm
+              </button>
+              <button
+                type="button"
+                onClick={handleCancelInsert}
+                className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
+              >
+                Cancel
+              </button>
+            </div>
+            {insertError && (
+              <p role="alert" className="text-sm text-red-600">
+                {insertError}
+              </p>
+            )}
+          </form>
+        )}
+
+        <pre className="mt-4 min-h-40 whitespace-pre-wrap break-words rounded-md border border-slate-200 bg-slate-50 p-4 font-mono text-sm text-slate-900">
+          {text}
+        </pre>
       </section>
     </main>
   );
