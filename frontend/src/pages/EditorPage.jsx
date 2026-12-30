@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router";
-import { Transaction } from "@codemirror/state";
+import { Compartment, Transaction } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { getDoc } from "../api.js";
 import { CollabSession } from "../collab/session.js";
@@ -106,55 +106,69 @@ function applyChangesToSession(session, changes, beforeText) {
   }
 }
 
+const STATUS_LABELS = {
+  connected: "Connected",
+  connecting: "Connecting…",
+  offline: "Offline — edits are kept and will sync when back online",
+  error: "Error",
+};
+
 //! Codex: Phase 5 document loading state for the collaborative editor.
 export default function EditorPage() {
   const { id } = useParams();
   const [document, setDocument] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
-  const [status, setStatus] = useState("disconnected");
+  const [status, setStatus] = useState("connecting");
+  const [loaded, setLoaded] = useState(false);
+  const [unsynced, setUnsynced] = useState(0);
+  const [simulatedOffline, setSimulatedOffline] = useState(false);
 
   const sessionRef = useRef(null);
   const viewRef = useRef(null);
   const historyLoadedRef = useRef(false);
-  const onDocUpdateRef = useRef(null);
 
-  const [editorExtensions] = useState(() => [
-    EditorView.updateListener.of((update) => {
-      onDocUpdateRef.current?.(update);
-    }),
-  ]);
+  const [editorSetup] = useState(() => {
+    const listenerCompartment = new Compartment();
+    return {
+      listenerCompartment,
+      extensions: [listenerCompartment.of([])],
+    };
+  });
 
-  // Keep the update listener wired to the active session without recreating EditorView.
-  useEffect(() => {
-    onDocUpdateRef.current = (update) => {
-      if (!update.docChanged) return;
-      const session = sessionRef.current;
-      if (!session) return;
+  const handleViewReady = useCallback(
+    (view) => {
+      viewRef.current = view;
+      if (!view) return;
 
-      let beforeText = update.startState.doc.toString();
-      for (const tr of update.transactions) {
-        if (!tr.docChanged) continue;
-        if (!tr.annotation(Transaction.remote)) {
-          applyChangesToSession(session, tr.changes, beforeText);
-        }
-        beforeText = tr.newDoc.toString();
+      // Attach the update listener via a compartment so the listener can read
+      // sessionRef safely without accessing a ref during render or recreating EditorView.
+      view.dispatch({
+        effects: editorSetup.listenerCompartment.reconfigure(
+          EditorView.updateListener.of((update) => {
+            if (!update.docChanged) return;
+            const session = sessionRef.current;
+            if (!session) return;
+
+            let beforeText = update.startState.doc.toString();
+            for (const tr of update.transactions) {
+              if (!tr.docChanged) continue;
+              if (!tr.annotation(Transaction.remote)) {
+                applyChangesToSession(session, tr.changes, beforeText);
+              }
+              beforeText = tr.newDoc.toString();
+            }
+          }),
+        ),
+      });
+
+      // If history arrived before CodeMirror finished mounting, load the latest RGA text now.
+      if (historyLoadedRef.current && sessionRef.current) {
+        replaceEditorDoc(view, sessionRef.current.getText());
       }
-    };
-
-    return () => {
-      onDocUpdateRef.current = null;
-    };
-  }, []);
-
-  const handleViewReady = useCallback((view) => {
-    viewRef.current = view;
-
-    // If history arrived before CodeMirror finished mounting, load the latest RGA text now.
-    if (view && historyLoadedRef.current && sessionRef.current) {
-      replaceEditorDoc(view, sessionRef.current.getText());
-    }
-  }, []);
+    },
+    [editorSetup],
+  );
 
   useEffect(() => {
     let ignore = false;
@@ -163,7 +177,10 @@ export default function EditorPage() {
       setLoading(true);
       setDocument(null);
       setError(null);
-      setStatus("disconnected");
+      setStatus("connecting");
+      setLoaded(false);
+      setUnsynced(0);
+      setSimulatedOffline(false);
 
       try {
         const fetchedDocument = await getDoc(id);
@@ -205,11 +222,18 @@ export default function EditorPage() {
       onStatusChange: (nextStatus) => {
         if (!cancelled) setStatus(nextStatus);
       },
-      onHistory: (historyText) => {
+      onLoadedChange: (nextLoaded) => {
         if (cancelled) return;
-        historyLoadedRef.current = true;
+        historyLoadedRef.current = nextLoaded;
+        setLoaded(nextLoaded);
+      },
+      onOutboxChange: (count) => {
+        if (!cancelled) setUnsynced(count);
+      },
+      onRemoteChange: () => {
+        if (cancelled) return;
         if (viewRef.current) {
-          replaceEditorDoc(viewRef.current, historyText);
+          replaceEditorDoc(viewRef.current, session.getText());
         }
       },
       onRemoteOperation: (payload) => {
@@ -232,6 +256,19 @@ export default function EditorPage() {
       }
     };
   }, [document, id]);
+
+  function handleToggleOffline() {
+    const session = sessionRef.current;
+    if (!session) return;
+
+    if (simulatedOffline) {
+      setSimulatedOffline(false);
+      session.goOnline();
+    } else {
+      setSimulatedOffline(true);
+      session.goOffline();
+    }
+  }
 
   if (loading) {
     return (
@@ -279,14 +316,34 @@ export default function EditorPage() {
 
       <section className="mt-8 rounded-lg border border-slate-200 bg-white p-6">
         <div className="mb-3 flex flex-wrap items-center justify-between gap-4">
-          <p className="text-sm text-slate-600">
-            Status:{" "}
-            <span className="font-medium text-slate-900">{status}</span>
-          </p>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-slate-600">
+            <p>
+              Status:{" "}
+              <span className="font-medium text-slate-900">
+                {STATUS_LABELS[status] || status}
+              </span>
+            </p>
+            {unsynced > 0 && (
+              <p className="font-medium text-amber-700">
+                Unsynced edits: {unsynced}
+              </p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            disabled={!loaded}
+            onClick={handleToggleOffline}
+            className="rounded-md border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-700"
+          >
+            {simulatedOffline ? "Go online" : "Go offline"}
+          </button>
         </div>
 
         <Editor
-          extensions={editorExtensions}
+          key={id}
+          readOnly={!loaded || status === "error"}
+          extensions={editorSetup.extensions}
           onViewReady={handleViewReady}
         />
       </section>
