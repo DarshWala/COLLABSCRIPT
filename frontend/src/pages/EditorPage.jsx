@@ -20,7 +20,7 @@ function codePointIndexToUtf16(text, codePointIndex) {
   let utf16 = 0;
   let count = 0;
   for (const cp of text) {
-    if (count === codePointIndex) break;
+    if (count === codePointIndex) break;x
     utf16 += cp.length;
     count++;
   }
