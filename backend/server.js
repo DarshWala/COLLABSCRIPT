@@ -22,10 +22,6 @@ const MONGODB_URI = process.env.MONGODB_URI;
 
 const httpServer = createServer(app);
 
-httpServer.listen(PORT, "0.0.0.0", () => {
-  console.log(`Server running on port ${PORT}`);
-});
-
 const io = new Server(httpServer, {
   cors: {
     origin: process.env.FRONTEND_URL,
@@ -44,6 +40,7 @@ try {
   process.exit(1);
 }
 
-httpServer.listen(PORT, () => {
-  console.log(`Server running on Port ${PORT}`);
+
+httpServer.listen(PORT, "0.0.0.0", () => {
+  console.log(`Server running on port ${PORT}`);
 });
